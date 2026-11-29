@@ -1,6 +1,6 @@
 FROM certpl/artemis:latest
 
-RUN apk upgrade --no-cache --available && apk add --no-cache git chromium-swiftshader
+RUN apk upgrade --no-cache --available && apk add --no-cache git chromium chromium-swiftshader
 
 COPY karton_ssl_checks/requirements.txt /requirements_ssl_checks.txt
 # We don't run `pip install -r /requirements.txt -r /requirements_ssl_checks.txt` because sometimes
