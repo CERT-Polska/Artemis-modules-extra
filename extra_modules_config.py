@@ -90,3 +90,14 @@ class ExtraModulesConfig:
     LEAK_SCANNER_MAX_DOCUMENT_SIZE_BYTES = decouple.config(
         "LEAK_SCANNER_MAX_DOCUMENT_SIZE_BYTES", default=20 * 1024 * 1024, cast=int
     )
+
+    # Maximum number of files to check inside a single ZIP archive. Archives with more
+    # files are only partially checked.
+    LEAK_SCANNER_MAX_FILES_IN_ARCHIVE = decouple.config("LEAK_SCANNER_MAX_FILES_IN_ARCHIVE", default=100, cast=int)
+
+    # Maximum total size of the files unpacked from a single ZIP archive (in bytes). This,
+    # together with LEAK_SCANNER_MAX_DOCUMENT_SIZE_BYTES applied to each unpacked file,
+    # protects the scanner from decompression bombs.
+    LEAK_SCANNER_MAX_ARCHIVE_UNPACKED_SIZE_BYTES = decouple.config(
+        "LEAK_SCANNER_MAX_ARCHIVE_UNPACKED_SIZE_BYTES", default=100 * 1024 * 1024, cast=int
+    )

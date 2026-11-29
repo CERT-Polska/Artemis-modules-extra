@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 import asyncio
+import io
 import subprocess
 import urllib.parse
+import zipfile
+import zlib
 from collections import deque
 from typing import Any, Callable, Dict, List, Set, Tuple
 
@@ -20,6 +23,10 @@ from extra_modules_config import ExtraModulesConfig
 # Document extensions to scan. This list will grow as more check types
 # are added (e.g. .docx, .xlsx, .pptx for metadata leaks).
 DOCUMENT_EXTENSIONS = [".pdf"]
+
+# Archive extensions. Archives are unpacked in memory and the documents inside
+# them are checked the same way as documents downloaded directly.
+ARCHIVE_EXTENSIONS = [".zip"]
 
 # Type for a check function: takes file bytes, returns list of findings.
 CheckFunction = Callable[[bytes], List[Dict[str, Any]]]
@@ -52,9 +59,57 @@ DOCUMENT_CHECKS: List[Tuple[str, List[str], CheckFunction]] = [
 
 
 def _is_document_url(url: str) -> bool:
-    """Check if a URL points to a document we want to scan."""
+    """Check if a URL points to a document (or an archive with documents) we want to scan."""
     path_lower = urllib.parse.urlparse(url).path.lower()
-    return any(path_lower.endswith(ext) for ext in DOCUMENT_EXTENSIONS)
+    return any(path_lower.endswith(ext) for ext in DOCUMENT_EXTENSIONS + ARCHIVE_EXTENSIONS)
+
+
+def _is_archive_url(url: str) -> bool:
+    path_lower = urllib.parse.urlparse(url).path.lower()
+    return any(path_lower.endswith(ext) for ext in ARCHIVE_EXTENSIONS)
+
+
+def _has_applicable_check(file_name: str) -> bool:
+    name_lower = file_name.lower()
+    return any(
+        name_lower.endswith(ext) for _, applicable_extensions, _ in DOCUMENT_CHECKS for ext in applicable_extensions
+    )
+
+
+def _unpack_zip(archive_bytes: bytes) -> List[Tuple[str, bytes]]:
+    """Return (name, content) of the files in a ZIP archive that a check applies to.
+
+    Archives are untrusted, so the number of files, the size of each unpacked file and
+    the total unpacked size are limited. Sizes declared in the archive are not trusted:
+    each file is read with a limit. Encrypted files, nested archives and files no check
+    applies to are skipped. Files are only read into memory, never written to disk.
+    """
+    max_files = ExtraModulesConfig.LEAK_SCANNER_MAX_FILES_IN_ARCHIVE
+    max_file_size = ExtraModulesConfig.LEAK_SCANNER_MAX_DOCUMENT_SIZE_BYTES
+    max_total_size = ExtraModulesConfig.LEAK_SCANNER_MAX_ARCHIVE_UNPACKED_SIZE_BYTES
+
+    unpacked: List[Tuple[str, bytes]] = []
+    total_size = 0
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+        for member in archive.infolist():
+            if len(unpacked) >= max_files:
+                break
+            if member.is_dir() or not _has_applicable_check(member.filename):
+                continue
+            if member.flag_bits & 0x1:  # encrypted
+                continue
+            if member.file_size > max_file_size or total_size + member.file_size > max_total_size:
+                continue
+            try:
+                with archive.open(member) as member_file:
+                    content = member_file.read(max_file_size + 1)
+            except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError):
+                continue
+            if len(content) > max_file_size or total_size + len(content) > max_total_size:
+                continue
+            total_size += len(content)
+            unpacked.append((member.filename, content))
+    return unpacked
 
 
 @load_risk_class.load_risk_class(load_risk_class.LoadRiskClass.LOW)
@@ -63,6 +118,7 @@ class LeakScanner(ArtemisBase):  # type: ignore[misc]
     Scans websites for documents with data leaks such as bad censorship/redaction
     attempts (e.g. black rectangles that can be removed to reveal hidden text).
     Crawls the website up to a configurable depth to discover document URLs.
+    Documents inside ZIP archives are checked as well.
     """
 
     identity = "leak_scanner"
@@ -160,6 +216,38 @@ class LeakScanner(ArtemisBase):  # type: ignore[misc]
 
         return document_urls
 
+    def _run_checks(self, file_name: str, file_bytes: bytes, document_url: str) -> Dict[str, List[Dict[str, Any]]]:
+        """Run all checks applicable to file_name's extension against file_bytes."""
+        name_lower = file_name.lower()
+        all_findings: Dict[str, List[Dict[str, Any]]] = {}
+        for check_name, applicable_extensions, check_fn in DOCUMENT_CHECKS:
+            if not any(name_lower.endswith(ext) for ext in applicable_extensions):
+                continue
+            try:
+                findings = check_fn(file_bytes)
+            except Exception as e:
+                self.log.warning(f"Check '{check_name}' failed on {document_url} ({file_name}): {e}")
+                continue
+            if findings:
+                all_findings[check_name] = findings
+        return all_findings
+
+    def _check_archive(self, archive_url: str, archive_bytes: bytes) -> Dict[str, List[Dict[str, Any]]]:
+        """Run the checks on the documents inside an archive. Each finding has an archive_member key."""
+        try:
+            members = _unpack_zip(archive_bytes)
+        except (zipfile.BadZipFile, zlib.error, EOFError, ValueError) as e:
+            self.log.info(f"Skipping {archive_url}: unable to unpack archive: {e}")
+            return {}
+
+        all_findings: Dict[str, List[Dict[str, Any]]] = {}
+        for member_name, member_bytes in members:
+            for check_name, findings in self._run_checks(member_name, member_bytes, archive_url).items():
+                all_findings.setdefault(check_name, []).extend(
+                    {**finding, "archive_member": member_name} for finding in findings
+                )
+        return all_findings
+
     def _scan_document(self, document_url: str) -> Dict[str, Any]:
         """Download a document and run all applicable checks against it."""
         response = self.http_get(
@@ -172,19 +260,11 @@ class LeakScanner(ArtemisBase):  # type: ignore[misc]
             return {}
 
         file_bytes = response.content_bytes
-        path_lower = urllib.parse.urlparse(document_url).path.lower()
 
-        all_findings: Dict[str, List[Dict[str, Any]]] = {}
-        for check_name, applicable_extensions, check_fn in DOCUMENT_CHECKS:
-            if not any(path_lower.endswith(ext) for ext in applicable_extensions):
-                continue
-            try:
-                findings = check_fn(file_bytes)
-            except Exception as e:
-                self.log.warning(f"Check '{check_name}' failed on {document_url}: {e}")
-                continue
-            if findings:
-                all_findings[check_name] = findings
+        if _is_archive_url(document_url):
+            all_findings = self._check_archive(document_url, file_bytes)
+        else:
+            all_findings = self._run_checks(urllib.parse.urlparse(document_url).path, file_bytes, document_url)
 
         if all_findings:
             return {"url": document_url, "findings": all_findings}
