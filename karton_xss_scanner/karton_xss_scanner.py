@@ -13,6 +13,7 @@ from artemis.crawling import get_injectable_parameters
 from artemis.module_base import ArtemisBase
 from artemis.task_utils import get_target_url
 from karton.core import Task
+from karton.core.task import TaskPriority
 
 logger = utils.build_logger(__name__)
 
@@ -46,8 +47,8 @@ def prepare_crawling_result(output_str: str) -> list[str]:
     return list(vectors)
 
 
-def add_params(log: logging.Logger, url: str) -> str:
-    injectable_params = get_injectable_parameters(url)
+def add_params(priority: TaskPriority, log: logging.Logger, url: str) -> str:
+    injectable_params = get_injectable_parameters(priority, url)
     log.info("Obtained parameters: %s for url %s", injectable_params, url)
 
     xss_params_file = os.path.join("/opt/xss_params.txt")
@@ -140,7 +141,7 @@ class XssScanner(ArtemisBase):  # type: ignore
     def run(self, current_task: Task) -> None:
         target_host = get_target_url(current_task)
 
-        target_host = add_params(self.log, target_host)
+        target_host = add_params(current_task.priority, self.log, target_host)
 
         self.log.info("Requested to check if %s has XSS Vulnerabilities", target_host)
         self._process(current_task, target_host)

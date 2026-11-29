@@ -102,7 +102,7 @@ class SSLChecks(ArtemisBase):  # type: ignore
                     f"https://{domain}",
                 ],
                 capture_output=True,
-                timeout=Config.Limits.REQUEST_TIMEOUT_SECONDS,
+                timeout=max(15, Config.Limits.REQUEST_TIMEOUT_SECONDS),  # give more time for Chromium to start
             )
             stderr = process_result.stderr.decode("ascii", errors="ignore")
         except subprocess.TimeoutExpired as e:
