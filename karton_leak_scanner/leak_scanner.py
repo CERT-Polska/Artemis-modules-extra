@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import asyncio
 import io
 import subprocess
 import urllib.parse
@@ -32,7 +33,8 @@ CheckFunction = Callable[[bytes], List[Dict[str, Any]]]
 
 def _check_bad_redaction(file_bytes: bytes) -> List[Dict[str, Any]]:
     """Check a PDF for improperly redacted/censored content using x-ray."""
-    findings = xray.inspect(file_bytes)
+    # Since x-ray 0.4.0, inspect() is a coroutine.
+    findings = asyncio.run(xray.inspect(file_bytes))
     leaked_items: List[Dict[str, Any]] = []
     if findings:
         for page_num, items in findings.items():
