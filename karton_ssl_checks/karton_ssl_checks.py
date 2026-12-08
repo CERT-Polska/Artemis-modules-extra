@@ -6,7 +6,6 @@ from difflib import SequenceMatcher
 from typing import Any, Dict, List
 
 import hstspreload
-import requests
 from artemis import http_requests, load_risk_class
 from artemis.binds import TaskStatus, TaskType
 from artemis.config import Config
@@ -118,19 +117,9 @@ class SSLChecks(ArtemisBase):  # type: ignore
 
         try:
             original_url = f"http://{domain}"
-            response = throttle_request(
-                lambda: requests.get(
-                    original_url,
-                    verify=False,
-                    stream=True,
-                    timeout=Config.Limits.REQUEST_TIMEOUT_SECONDS,
-                    headers=http_requests.HEADERS,
-                )
-            )
+            response = http_requests.get(original_url)
             result["response_status_code"] = response.status_code
-            result["response_content_prefix"] = response.content.decode("utf-8", errors="ignore")[
-                : Config.Miscellaneous.CONTENT_PREFIX_SIZE
-            ]
+            result["response_content_prefix"] = response.content_bytes.decode("utf-8", errors="ignore")
 
             redirect_url = response.url
             if redirect_url:
