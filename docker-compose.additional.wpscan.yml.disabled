@@ -1,6 +1,7 @@
 services:
   # Before using this docker-compose.yml file, please read the license disclaimer in README.md.
   karton-wpscan:
+    networks: [default, backend]
     build:
       context: Artemis-modules-extra
       dockerfile: karton_wpscan/Dockerfile
