@@ -47,6 +47,15 @@ class SSLChecks(ArtemisBase):  # type: ignore
         messages.append(f"{domain}: certificate authority invalid")
         result["certificate_authority_invalid"] = True
 
+    def _log_missing_result(self, domain: str, scan_command: str, attempt: Any) -> None:
+        self.log.error(
+            "No %s result for %s: status=%s, error_reason=%s",
+            scan_command,
+            domain,
+            attempt.status,
+            attempt.error_reason,
+        )
+
     def run(self, current_task: Task) -> None:
         domain = current_task.payload["domain"]
 
@@ -166,6 +175,9 @@ class SSLChecks(ArtemisBase):  # type: ignore
                 continue
 
             certinfo_result = server_scan_result.scan_result.certificate_info.result
+            if certinfo_result is None:
+                self._log_missing_result(domain, "certificate_info", server_scan_result.scan_result.certificate_info)
+                continue
 
             for cert_deployment in certinfo_result.certificate_deployments:
                 names = get_common_names(cert_deployment.received_certificate_chain[0].subject)
@@ -203,12 +215,16 @@ class SSLChecks(ArtemisBase):  # type: ignore
                 result["expiry_date"] = str(cert_deployment.received_certificate_chain[0].not_valid_after)
 
             heartbleed_result = server_scan_result.scan_result.heartbleed.result
-            if heartbleed_result.is_vulnerable_to_heartbleed:
+            if heartbleed_result is None:
+                self._log_missing_result(domain, "heartbleed", server_scan_result.scan_result.heartbleed)
+            elif heartbleed_result.is_vulnerable_to_heartbleed:
                 messages.append(f"{domain} : Heartbleed vulnerable")
                 result["heartbleed"] = True
 
             robot_result = server_scan_result.scan_result.robot.result
-            if robot_result.robot_result in [
+            if robot_result is None:
+                self._log_missing_result(domain, "robot", server_scan_result.scan_result.robot)
+            elif robot_result.robot_result in [
                 RobotScanResultEnum.VULNERABLE_WEAK_ORACLE,
                 RobotScanResultEnum.VULNERABLE_STRONG_ORACLE,
             ]:
