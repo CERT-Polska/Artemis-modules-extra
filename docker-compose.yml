@@ -1,6 +1,11 @@
+x-net-karton: &net-karton
+  networks: [backend, karton-egress]
+  depends_on:
+    check-net-karton: {condition: service_completed_successfully}
+
 services:
   karton-dns_reaper:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: karton_dns_reaper/Dockerfile
@@ -11,7 +16,7 @@ services:
     command: "python3 -m artemis.modules.karton_dns_reaper"
 
   karton-forti_vuln:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: forti_vuln/Dockerfile
@@ -22,7 +27,7 @@ services:
     command: "python3 -m artemis.modules.forti_vuln"
 
   karton-moodle_scanner:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: karton_moodle_scanner/Dockerfile
@@ -33,7 +38,7 @@ services:
     command: "python3 -m artemis.modules.moodle_scanner"
 
   karton-sqlmap:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: karton_sqlmap/Dockerfile
@@ -44,7 +49,7 @@ services:
     command: "python3 -m artemis.modules.karton_sqlmap"
 
   karton-ssl_checks:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: karton_ssl_checks/Dockerfile
@@ -56,7 +61,7 @@ services:
     profiles: [not-arm]
 
   karton-whatvpn:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: karton_whatvpn/Dockerfile
@@ -67,7 +72,7 @@ services:
     command: "python3 -m artemis.modules.karton_whatvpn"
 
   karton_xss_scanner:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: karton_xss_scanner/Dockerfile
@@ -77,7 +82,7 @@ services:
     command: "python3 -m artemis.modules.karton_xss_scanner"
 
   karton-leak_scanner:
-    networks: [default, backend]
+    <<: *net-karton
     build:
       context: Artemis-modules-extra
       dockerfile: karton_leak_scanner/Dockerfile
