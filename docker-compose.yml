@@ -1,5 +1,13 @@
+x-docker-logging: &docker-logging
+  logging:
+    driver: syslog
+    options:
+      syslog-address: "udp://172.30.0.2:514"
+      tag: "{{.Name}}/{{.ID}}"
+
 services:
   karton-dns_reaper:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
@@ -11,6 +19,7 @@ services:
     command: "python3 -m artemis.modules.karton_dns_reaper"
 
   karton-forti_vuln:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
@@ -22,6 +31,7 @@ services:
     command: "python3 -m artemis.modules.forti_vuln"
 
   karton-moodle_scanner:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
@@ -33,6 +43,7 @@ services:
     command: "python3 -m artemis.modules.moodle_scanner"
 
   karton-sqlmap:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
@@ -44,6 +55,7 @@ services:
     command: "python3 -m artemis.modules.karton_sqlmap"
 
   karton-ssl_checks:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
@@ -56,6 +68,7 @@ services:
     profiles: [not-arm]
 
   karton-whatvpn:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
@@ -67,6 +80,7 @@ services:
     command: "python3 -m artemis.modules.karton_whatvpn"
 
   karton_xss_scanner:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
@@ -77,6 +91,7 @@ services:
     command: "python3 -m artemis.modules.karton_xss_scanner"
 
   karton-leak_scanner:
+    <<: *docker-logging
     networks: [default, backend]
     build:
       context: Artemis-modules-extra
