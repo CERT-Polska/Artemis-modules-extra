@@ -16,6 +16,11 @@ updates:
       interval: "weekly"
 
   - package-ecosystem: "pip"
-    directory: "xss_scanner"
+    directory: "karton_xss_scanner"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "pip"
+    directory: "karton_leak_scanner"
     schedule:
       interval: "weekly"
