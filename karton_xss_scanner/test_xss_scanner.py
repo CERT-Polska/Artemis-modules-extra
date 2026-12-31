@@ -23,11 +23,11 @@ class XssScannerTestCase(ArtemisModuleTestCase):
         vectors_expected = set(
             [
                 "https://mocktest.pl/kupuje?a={xss}",
-                "http://mockdomain.pl/index.php?searchword={xss}",
-                "http://testdomain.pl/test.php?searchword={xss}",
-                "http://testdomain.gov.pl/test.php?searchword={xss}",
+                "http://mockdomain.pl/index.php?searchWord={xss}",
+                "http://testdomain.pl/test.php?searchWord={xss}",
+                "http://testdomain.gov.pl/test.php?searchWord={xss}",
                 "https://mocktest.gov.pl/kupuje?a={xss}",
-                "http://mockdomain.gov.pl/index.php?searchword={xss}",
+                "http://mockdomain.gov.pl/index.php?searchWord={xss}",
             ]
         )
         self.assertEqual(len(vectors), 6)
@@ -63,3 +63,16 @@ class XssScannerTestCase(ArtemisModuleTestCase):
         self.assertEqual(set(call.kwargs["data"].get("result")), expected_result)
         self.assertTrue(len(call.kwargs["data"]["result"]) == 3)
         self.assertEqual(call.args[0].payload["url"], url)
+
+    def test_xss_scanner_keeps_parameter_name_case(self) -> None:
+        url = "http://test-apache-with-xss/mixed_case.php?searchQuery=abc"
+        task = Task(
+            {"type": TaskType.SERVICE.value, "service": Service.UNKNOWN.value},
+            payload={"url": url},
+        )
+        self.run_task(task)
+        (call,) = self.mock_db.save_task_result.call_args_list
+        self.assertEqual(call.kwargs["status"], "INTERESTING")
+        self.assertEqual(
+            call.kwargs["data"].get("result"), ["http://test-apache-with-xss/mixed_case.php?searchQuery={xss}"]
+        )

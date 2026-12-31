@@ -26,11 +26,14 @@ def prepare_crawling_result(output_str: str) -> list[str]:
     vectors = set()
 
     for line in lines:
-        line = line.lower().replace(" ", "")
+        # Match the XSStrike markers case-insensitively, but keep the original case of the URL and
+        # parameter names, as paths and parameter names are case-sensitive.
+        line = line.replace(" ", "")
+        lowercase_line = line.lower()
 
-        if "vulnerablewebpage:" in line:
+        if "vulnerablewebpage:" in lowercase_line:
             webpage = ""
-            webpage = line.split("vulnerablewebpage:")[1]
+            webpage = line[lowercase_line.index("vulnerablewebpage:") + len("vulnerablewebpage:") :]
             if webpage.count("http") == 2:
                 webpage = webpage[: webpage[webpage.index("http") + 4 :].index("http") + 4]
 
@@ -39,8 +42,9 @@ def prepare_crawling_result(output_str: str) -> list[str]:
 
             webpage = webpage[:-1] if webpage[-1] == "/" else webpage
 
-        elif "vectorfor" in line:
-            vector = "?" + line.split("vectorfor")[1].split(":")[0] + "=" + XSS_PLACEHOLDER
+        elif "vectorfor" in lowercase_line:
+            parameter = line[lowercase_line.index("vectorfor") + len("vectorfor") :].split(":")[0]
+            vector = "?" + parameter + "=" + XSS_PLACEHOLDER
             if webpage:
                 vectors.add(webpage + vector)
 
