@@ -1,4 +1,4 @@
-FROM certpl/artemis:latest
+FROM certpl/artemis:latest AS runtime
 
 RUN apk upgrade --no-cache --available && apk add --no-cache git chromium chromium-swiftshader
 
@@ -15,3 +15,9 @@ COPY extra_modules_config.py /opt/
 COPY karton_ssl_checks/karton_ssl_checks.py /opt/artemis/modules/
 COPY karton_ssl_checks/test_ssl_checks.py /opt/
 COPY test /opt/test
+
+FROM runtime AS local-tests
+RUN apk add --no-cache nss-tools
+COPY karton_ssl_checks/test_local_ssl.py /opt/
+
+FROM runtime AS production
