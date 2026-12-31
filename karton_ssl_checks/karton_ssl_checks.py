@@ -48,6 +48,15 @@ class SSLChecks(ArtemisBase):  # type: ignore
         messages.append(f"{domain}: certificate authority invalid")
         result["certificate_authority_invalid"] = True
 
+    def _log_missing_result(self, domain: str, scan_command: str, attempt: Any) -> None:
+        self.log.error(
+            "No %s result for %s: status=%s, error_reason=%s",
+            scan_command,
+            domain,
+            attempt.status,
+            attempt.error_reason,
+        )
+
     def run(self, current_task: Task) -> None:
         domain = current_task.payload["domain"]
 
@@ -166,41 +175,39 @@ class SSLChecks(ArtemisBase):  # type: ignore
                 self.log.error(f"Unable to complete scan for {domain}. Full result: {server_scan_result}")
                 continue
 
-            certificate_info = server_scan_result.scan_result.certificate_info
-            if certificate_info.result is None:
-                self.log.warning("Certificate check failed for %s: %s", domain, certificate_info.error_reason)
-                self._check_heartbleed_and_robot(domain, server_scan_result.scan_result, messages, result)
-                continue
+            certinfo_result = server_scan_result.scan_result.certificate_info.result
+            if certinfo_result is None:
+                self._log_missing_result(domain, "certificate_info", server_scan_result.scan_result.certificate_info)
+            else:
+                for cert_deployment in certinfo_result.certificate_deployments:
+                    names = get_common_names(cert_deployment.received_certificate_chain[0].subject)
 
-            for cert_deployment in certificate_info.result.certificate_deployments:
-                names = get_common_names(cert_deployment.received_certificate_chain[0].subject)
+                    for extension in cert_deployment.received_certificate_chain[0].extensions:
+                        if extension.oid.dotted_string == "2.5.29.17":  # subjectAltName
+                            names.extend(extension.value.get_values_for_type(x509.DNSName))
 
-                for extension in cert_deployment.received_certificate_chain[0].extensions:
-                    if extension.oid.dotted_string == "2.5.29.17":  # subjectAltName
-                        names.extend(extension.value.get_values_for_type(x509.DNSName))
+                    if not self._matches_hostname(domain, names):
+                        messages.append(f"{domain}: certificate CN doesn't match hostname, CN: {names}")
+                        result["cn_different_from_hostname"] = True
+                        result["names"] = names
+                        result["hostname"] = domain
 
-                if not self._matches_hostname(domain, names):
-                    messages.append(f"{domain}: certificate CN doesn't match hostname, CN: {names}")
-                    result["cn_different_from_hostname"] = True
-                    result["names"] = names
-                    result["hostname"] = domain
+                if err_cert_authority_invalid:
+                    common_names = get_common_names(cert_deployment.received_certificate_chain[0].issuer)
+                    if not common_names or common_names[0] not in ExtraModulesConfig.SSL_CHECKS_CA_ISSUER_WHITELIST:
+                        self._cert_authority_invalid_message(messages, result, domain)
 
-            if err_cert_authority_invalid:
-                common_names = get_common_names(cert_deployment.received_certificate_chain[0].issuer)
-                if not common_names or common_names[0] not in ExtraModulesConfig.SSL_CHECKS_CA_ISSUER_WHITELIST:
-                    self._cert_authority_invalid_message(messages, result, domain)
-
-            expires_at = cert_deployment.received_certificate_chain[0].not_valid_after_utc
-            days_left = (expires_at - datetime.datetime.now(datetime.timezone.utc)).days
-            if days_left <= 5:
-                expiry_date = str(expires_at.replace(tzinfo=None))
-                result["expiry_date"] = expiry_date
-                if days_left <= 0:
-                    messages.append(f"{domain} : Certificate expired. Validity date: {expiry_date}")
-                    result["expired"] = True
-                else:
-                    messages.append(f"{domain} : Certificate almost expired. Validity date: {expiry_date}")
-                    result["almost_expired"] = True
+                expires_at = cert_deployment.received_certificate_chain[0].not_valid_after_utc
+                days_left = (expires_at - datetime.datetime.now(datetime.timezone.utc)).days
+                if days_left <= 5:
+                    expiry_date = str(expires_at.replace(tzinfo=None))
+                    result["expiry_date"] = expiry_date
+                    if days_left <= 0:
+                        messages.append(f"{domain} : Certificate expired. Validity date: {expiry_date}")
+                        result["expired"] = True
+                    else:
+                        messages.append(f"{domain} : Certificate almost expired. Validity date: {expiry_date}")
+                        result["almost_expired"] = True
 
             self._check_heartbleed_and_robot(domain, server_scan_result.scan_result, messages, result)
 
@@ -218,13 +225,13 @@ class SSLChecks(ArtemisBase):  # type: ignore
     ) -> None:
         # SSLyze can complete a server scan even when individual checks fail.
         if scan.heartbleed.result is None:
-            self.log.warning("Heartbleed check failed for %s: %s", domain, scan.heartbleed.error_reason)
+            self._log_missing_result(domain, "heartbleed", scan.heartbleed)
         elif scan.heartbleed.result.is_vulnerable_to_heartbleed:
             messages.append(f"{domain} : Heartbleed vulnerable")
             result["heartbleed"] = True
 
         if scan.robot.result is None:
-            self.log.warning("ROBOT check failed for %s: %s", domain, scan.robot.error_reason)
+            self._log_missing_result(domain, "robot", scan.robot)
         elif scan.robot.result.robot_result in [
             RobotScanResultEnum.VULNERABLE_WEAK_ORACLE,
             RobotScanResultEnum.VULNERABLE_STRONG_ORACLE,

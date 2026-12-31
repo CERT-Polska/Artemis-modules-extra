@@ -13,6 +13,9 @@ RUN unzip /tmp/moodle.zip -d /tmp && \
     cp -R /tmp/moodle/* /var/www/html/ && \
     rm -rf /tmp/moodle /tmp/moodle.zip
 
+# Simulate an obsolete release because the bundled 4.5 branch is still supported.
+RUN sed -i 's/^## 4[.]5$/## 4.4/' /var/www/html/UPGRADING.md
+
 COPY config.php /var/www/html/config.php
 
 RUN chmod -R 755 /var/www/html
