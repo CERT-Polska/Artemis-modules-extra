@@ -17,6 +17,7 @@ from karton.core import Task
 from sslyze import RobotScanResultEnum, ServerNetworkLocation
 from sslyze.plugins.certificate_info._certificate_utils import get_common_names
 from sslyze.plugins.scan_commands import ScanCommand
+from sslyze.scanner.models import AllScanCommandsAttempts
 from sslyze.scanner.scanner import Scanner, ServerScanRequest, ServerScanResult
 
 from extra_modules_config import ExtraModulesConfig
@@ -165,9 +166,13 @@ class SSLChecks(ArtemisBase):  # type: ignore
                 self.log.error(f"Unable to complete scan for {domain}. Full result: {server_scan_result}")
                 continue
 
-            certinfo_result = server_scan_result.scan_result.certificate_info.result
+            certificate_info = server_scan_result.scan_result.certificate_info
+            if certificate_info.result is None:
+                self.log.warning("Certificate check failed for %s: %s", domain, certificate_info.error_reason)
+                self._check_heartbleed_and_robot(domain, server_scan_result.scan_result, messages, result)
+                continue
 
-            for cert_deployment in certinfo_result.certificate_deployments:
+            for cert_deployment in certificate_info.result.certificate_deployments:
                 names = get_common_names(cert_deployment.received_certificate_chain[0].subject)
 
                 for extension in cert_deployment.received_certificate_chain[0].extensions:
@@ -185,35 +190,19 @@ class SSLChecks(ArtemisBase):  # type: ignore
                 if not common_names or common_names[0] not in ExtraModulesConfig.SSL_CHECKS_CA_ISSUER_WHITELIST:
                     self._cert_authority_invalid_message(messages, result, domain)
 
-            days_left = (cert_deployment.received_certificate_chain[0].not_valid_after - datetime.datetime.now()).days
-            if days_left <= 0:
-                messages.append(
-                    f"{domain} : Certificate expired. "
-                    f"Validity date: {cert_deployment.received_certificate_chain[0].not_valid_after}"
-                )
-                result["expired"] = True
-                result["expiry_date"] = str(cert_deployment.received_certificate_chain[0].not_valid_after)
+            expires_at = cert_deployment.received_certificate_chain[0].not_valid_after_utc
+            days_left = (expires_at - datetime.datetime.now(datetime.timezone.utc)).days
+            if days_left <= 5:
+                expiry_date = str(expires_at.replace(tzinfo=None))
+                result["expiry_date"] = expiry_date
+                if days_left <= 0:
+                    messages.append(f"{domain} : Certificate expired. Validity date: {expiry_date}")
+                    result["expired"] = True
+                else:
+                    messages.append(f"{domain} : Certificate almost expired. Validity date: {expiry_date}")
+                    result["almost_expired"] = True
 
-            if days_left <= 5 and days_left > 0:
-                messages.append(
-                    f"{domain} : Certificate almost expired. "
-                    f"Validity date: {cert_deployment.received_certificate_chain[0].not_valid_after}"
-                )
-                result["almost_expired"] = True
-                result["expiry_date"] = str(cert_deployment.received_certificate_chain[0].not_valid_after)
-
-            heartbleed_result = server_scan_result.scan_result.heartbleed.result
-            if heartbleed_result.is_vulnerable_to_heartbleed:
-                messages.append(f"{domain} : Heartbleed vulnerable")
-                result["heartbleed"] = True
-
-            robot_result = server_scan_result.scan_result.robot.result
-            if robot_result.robot_result in [
-                RobotScanResultEnum.VULNERABLE_WEAK_ORACLE,
-                RobotScanResultEnum.VULNERABLE_STRONG_ORACLE,
-            ]:
-                messages.append(f"{domain}: ROBOT vulnerable")
-                result["robot"] = True
+            self._check_heartbleed_and_robot(domain, server_scan_result.scan_result, messages, result)
 
         if messages:
             status = TaskStatus.INTERESTING
@@ -223,6 +212,25 @@ class SSLChecks(ArtemisBase):  # type: ignore
             status_reason = None
 
         self.save_task_result(task=current_task, status=status, status_reason=status_reason, data=result)
+
+    def _check_heartbleed_and_robot(
+        self, domain: str, scan: AllScanCommandsAttempts, messages: list[str], result: dict[str, Any]
+    ) -> None:
+        # SSLyze can complete a server scan even when individual checks fail.
+        if scan.heartbleed.result is None:
+            self.log.warning("Heartbleed check failed for %s: %s", domain, scan.heartbleed.error_reason)
+        elif scan.heartbleed.result.is_vulnerable_to_heartbleed:
+            messages.append(f"{domain} : Heartbleed vulnerable")
+            result["heartbleed"] = True
+
+        if scan.robot.result is None:
+            self.log.warning("ROBOT check failed for %s: %s", domain, scan.robot.error_reason)
+        elif scan.robot.result.robot_result in [
+            RobotScanResultEnum.VULNERABLE_WEAK_ORACLE,
+            RobotScanResultEnum.VULNERABLE_STRONG_ORACLE,
+        ]:
+            messages.append(f"{domain}: ROBOT vulnerable")
+            result["robot"] = True
 
 
 if __name__ == "__main__":

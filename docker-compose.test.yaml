@@ -30,10 +30,45 @@ services:
     entrypoint: ""
     env_file: env.test
 
+  test-tls:
+    build: test/images/tls
+    networks:
+      default:
+        aliases:
+          - tls.example.com
+          - valid.tls.example.com
+          - cross.tls.example.com
+          - unrelated.tls.example.com
+          - wrongkey.tls.example.com
+          - included.tls.example.com
+          - omitted.tls.example.com
+          - nocn.tls.example.com
+          - expired.tls.example.com
+          - combined.tls.example.com
+          - self.tls.example.com
+          - recover.tls.example.com
+          - missing.tls.example.com
+          - wrong.tls.example.com
+          - dual.tls.example.com
+          - redirect.tls.example.com
+          - resource.tls.example.com
+    volumes:
+      - tls-public:/public
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/issuer.der"]
+      interval: 2s
+      retries: 15
+
   test-ssl_checks:
+    depends_on:
+      test-tls:
+        condition: service_healthy
+    volumes:
+      - tls-public:/fixture:ro
     build:
       context: .
       dockerfile: karton_ssl_checks/Dockerfile
+      target: local-tests
     command: python -m unittest discover
     entrypoint: ""
     env_file: env.test
@@ -117,3 +152,6 @@ networks:
       driver: default
       config:
         - subnet: 240.0.0.0/24  # use a reserved, but non-private IP range, as (some) modules are not allowed to connect to local networks
+
+volumes:
+  tls-public:
