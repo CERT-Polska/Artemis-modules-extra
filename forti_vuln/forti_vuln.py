@@ -7,6 +7,7 @@ from artemis import load_risk_class
 from artemis.binds import Device, TaskStatus, TaskType
 from artemis.config import Config
 from artemis.module_base import ArtemisBase
+from artemis.ssrf import SSRFDetected, resolve_for_connection
 from artemis.task_utils import get_target_host
 from artemis.utils import throttle_request
 from karton.core import Task
@@ -65,7 +66,7 @@ class FortiVuln(ArtemisBase):  # type: ignore
         except socket.timeout:
             return 0
 
-    def vuln_check(self, host: str, port: int, is_ssl: bool) -> int:
+    def vuln_check(self, host: str, address: str, port: int, is_ssl: bool) -> int:
         ssl_context = None
         if is_ssl:
             ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -80,14 +81,14 @@ class FortiVuln(ArtemisBase):  # type: ignore
             user_agent = Config.Miscellaneous.CUSTOM_USER_AGENT
 
         r1 = throttle_request(
-            lambda: self._send_req(ssl_context, (host, port), CONTROL_REQUEST.format(http_host, user_agent).encode())
+            lambda: self._send_req(ssl_context, (address, port), CONTROL_REQUEST.format(http_host, user_agent).encode())
         )
         if r1 in [-1, 0]:
             return -1
         else:
             r2 = throttle_request(
                 lambda: self._send_req(
-                    ssl_context, (host, port), VULN_CHECK_REQUEST.format(http_host, user_agent).encode()
+                    ssl_context, (address, port), VULN_CHECK_REQUEST.format(http_host, user_agent).encode()
                 )
             )
             if r2 == 0:
@@ -102,7 +103,19 @@ class FortiVuln(ArtemisBase):  # type: ignore
         ssl = current_task.get_payload("ssl")
         host = get_target_host(current_task)
         port = current_task.get_payload("port")
-        check = self.vuln_check(host, port, ssl)
+
+        try:
+            address = resolve_for_connection(host, port)
+        except SSRFDetected:
+            self.save_task_result(
+                task=current_task, status=TaskStatus.ERROR, status_reason="Not scanned due to SSRF protection"
+            )
+            return
+        except (socket.gaierror, UnicodeError):
+            self.save_task_result(task=current_task, status=TaskStatus.OK, status_reason="Unable to resolve host")
+            return
+
+        check = self.vuln_check(host, address, port, ssl)
 
         if check == -1:
             status = TaskStatus.ERROR

@@ -1,6 +1,12 @@
 services:
   # Before using this docker-compose.yml file, please read the license disclaimer in README.md.
   karton-wpscan:
+    networks: [default, backend]
+    logging:
+      driver: syslog
+      options:
+        syslog-address: "udp://${SYSLOG_IP:?Set SYSLOG_IP in Artemis .env}:514"
+        tag: "{{.Name}}/{{.ID}}"
     build:
       context: Artemis-modules-extra
       dockerfile: karton_wpscan/Dockerfile
